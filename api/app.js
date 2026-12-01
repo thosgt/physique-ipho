@@ -70,6 +70,43 @@ async function newStudent(prenom, nom, groupe, niveau) {
   return { id, prenom, nom, code };
 }
 const REQ_KEEP = 30 * DAY;   // un code accordé reste lisible 30 jours par le navigateur qui l'a demandé
+const GIVEN = ["approved", "created", "recovered"];   // opérations qui ont donné un code à l'élève
+// Identité donnée par un élève (création de code ou code oublié)
+function readIdentity(b) {
+  const prenom = cleanName(b.prenom, "prénom"), nom = cleanName(b.nom, "nom");
+  const niveau = b.niveau === "C" ? "C" : b.niveau === "T" ? "T" : fail(400, "Indiquez si vous êtes en terminale ou en CPGE.");
+  const groupe = str(b.groupe, 40).replace(/\s+/g, " ").trim();
+  if (!CLASSES[niveau].includes(groupe)) fail(400, niveau === "T" ? "Choisissez votre classe de terminale (de 4 à 9)." : "Choisissez votre classe : MPSI 1 ou 2, PCSI 1, 2 ou 3.");
+  return { prenom, nom, niveau, groupe };
+}
+// Classe comparée sans casse, accents ni espaces (« PCSI1 » saisi par le professeur = « PCSI 1 » ; « Tle 4 » = « Terminale 4 »)
+const groupKey = g => String(g || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]/g, "").replace(/^(terminale|term|tle)/, "t");
+// Compte correspondant : même prénom et même nom (dans un ordre ou dans l'autre), même niveau, même classe
+// (ou pas de classe enregistrée) ; s'il y en a plusieurs, le dernier utilisé
+async function findStudent(w) {
+  const keys = [nameKey(w.prenom, w.nom), nameKey(w.nom, w.prenom)], gk = groupKey(w.groupe);
+  const all = await query("SELECT id, prenom, nom, groupe, niveau, code, created, last FROM students WHERE niveau = $1", [w.niveau]);
+  const hit = all.filter(s => keys.includes(nameKey(s.prenom, s.nom)) && (!s.groupe || groupKey(s.groupe) === gk));
+  hit.sort((a, b) => (b.last || b.created) - (a.last || a.created));
+  return hit[0] || null;
+}
+// Toute une classe peut passer par la même adresse IP (réseau du lycée) : 80 opérations par heure, dont 25 recherches sans résultat
+async function limitIdentity(req, lookup) {
+  const r = (await query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE status = 'notfound')::int AS f FROM code_requests WHERE ip = $1 AND ts > $2`,
+    [clientIp(req), Date.now() - 3600000]))[0];
+  if (r.n >= 80 || (lookup && r.f >= 25)) fail(429, "Trop d'essais depuis cette connexion : réessayez dans une heure, ou adressez-vous à votre professeur.");
+}
+async function logIdentity(req, w, status, sid) {
+  const now = Date.now(), ticket = crypto.randomBytes(24).toString("base64url");
+  await query("INSERT INTO code_requests (id, ticket, prenom, nom, groupe, niveau, ip, ts, status, sid, decided) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+    [uid("r"), hashTicket(ticket), w.prenom, w.nom, w.groupe, w.niveau, clientIp(req), now, status, sid, now]);
+  return ticket;
+}
+async function giveCode(req, res, w, st, status) {
+  await logIdentity(req, w, status, st.id);
+  setSession(res, { role: "eleve", sid: st.id }, 180);
+  return { found: true, status, code: st.code, prenom: st.prenom, nom: st.nom };
+}
 
 // Énoncés et corrigés : lus une fois dans data/questions.json (inclus dans la fonction par vercel.json)
 let BANK = null;
@@ -87,7 +124,11 @@ function bank() {
 
 async function getSettings() {
   const rows = await query("SELECT value FROM settings WHERE key = 'main'");
-  return { ...DEFAULT_SETTINGS, ...(rows[0] ? rows[0].value : {}) };
+  // postgres.js range un paramètre « $1::jsonb » comme une chaîne JSON encodée deux fois : on décode jusqu'à obtenir l'objet
+  // (avant la version 36, les réglages enregistrés étaient relus comme une chaîne et donc ignorés)
+  let v = rows[0] ? rows[0].value : {};
+  for (let k = 0; k < 2 && typeof v === "string"; k++) { try { v = JSON.parse(v); } catch (e) { v = {}; } }
+  return { ...DEFAULT_SETTINGS, ...(v && typeof v === "object" && !Array.isArray(v) ? v : {}) };
 }
 async function claudeUsed(sid) {
   const r = await query("SELECT count(*)::int AS n FROM claude_log WHERE sid = $1 AND ts > $2", [sid, Date.now() - DAY]);
@@ -219,7 +260,7 @@ const actions = {
     if (!st.length) {
       await query("INSERT INTO login_failures (ip, ts) VALUES ($1, $2)", [ip, Date.now()]);
       await query("DELETE FROM login_failures WHERE ts < $1", [Date.now() - DAY]);
-      fail(401, "Code inconnu. Vérifiez qu'il est bien recopié, ou demandez un code ci-dessous.");
+      fail(401, "Code inconnu. Vérifiez qu'il est bien recopié, ou cliquez sur « Code oublié ? » ci-dessous.");
     }
     setSession(res, { role: "eleve", sid: st[0].id }, 180);
     return { role: "eleve" };
@@ -227,31 +268,40 @@ const actions = {
 
   async logout(req, res) { clearSession(res); return { ok: true }; },
 
-  /* ---- demande de code par un élève (validée par le professeur) ---- */
+  /* ---- code créé par l'élève (donné aussitôt) et code oublié ----
+     L'élève donne prénom, nom, niveau et classe. Création : le compte est créé et l'élève connecté ; si un compte existe déjà
+     avec exactement ces informations, c'est son code qui est redonné. Code oublié : mêmes informations, comparées sans accents,
+     sans casse ni espaces ; s'il n'y a pas de compte correspondant, l'élève est invité à créer un nouveau code.
+     Chaque opération est consignée dans code_requests (status created, recovered ou notfound) pour l'historique du professeur. */
   async requestCode(req, res, b) {
     const settings = await getSettings();
-    if (!settings.requests) fail(403, "Les demandes de code sont fermées : adressez-vous à votre professeur.");
-    const prenom = cleanName(b.prenom, "prénom"), nom = cleanName(b.nom, "nom");
-    const niveau = b.niveau === "C" ? "C" : b.niveau === "T" ? "T" : fail(400, "Indiquez si vous êtes en terminale ou en CPGE.");
-    const groupe = str(b.groupe, 40).replace(/\s+/g, " ").trim();
-    if (!CLASSES[niveau].includes(groupe)) fail(400, niveau === "T" ? "Choisissez votre classe de terminale (de 4 à 9)." : "Choisissez votre classe : MPSI 1 ou 2, PCSI 1, 2 ou 3.");
-    const ip = clientIp(req), now = Date.now();
-    const recent = await query("SELECT count(*)::int AS n FROM code_requests WHERE ip = $1 AND ts > $2", [ip, now - 3600000]);
-    if (recent[0].n >= 6) fail(429, "Trop de demandes depuis cette connexion : réessayez dans une heure.");
-    const pending = await query("SELECT count(*)::int AS n FROM code_requests WHERE status = 'pending'");
-    if (pending[0].n >= 300) fail(429, "Trop de demandes en attente : adressez-vous directement à votre professeur.");
-    const ticket = crypto.randomBytes(24).toString("base64url");
-    await query("INSERT INTO code_requests (id, ticket, prenom, nom, groupe, niveau, ip, ts) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-      [uid("r"), hashTicket(ticket), prenom, nom, groupe, niveau, ip, now]);
-    return { ticket, status: "pending", prenom, nom, ts: now };
+    if (!settings.requests) fail(403, "La création de code est fermée : adressez-vous à votre professeur.");
+    const who = readIdentity(b);
+    await limitIdentity(req);
+    const old = await findStudent(who);
+    const st = old || await newStudent(who.prenom, who.nom, who.groupe, who.niveau);
+    return giveCode(req, res, who, st, old ? "recovered" : "created");
   },
 
-  // Le navigateur qui a fait la demande consulte son état ; une fois la demande validée, il reçoit le code et l'élève est connecté.
+  async forgotCode(req, res, b) {
+    const who = readIdentity(b);
+    await limitIdentity(req, true);
+    const st = await findStudent(who);
+    if (!st) {
+      await logIdentity(req, who, "notfound", null);
+      return { found: false, prenom: who.prenom, nom: who.nom, groupe: who.groupe, canCreate: !!(await getSettings()).requests };
+    }
+    return giveCode(req, res, who, st, "recovered");
+  },
+
+  // Navigateur qui avait fait une demande avant la version 36 (validation par le professeur) : il consulte son état ;
+  // une fois la demande validée, il reçoit le code et l'élève est connecté.
   async requestStatus(req, res, b) {
     const r = (await query("SELECT id, prenom, nom, ts, status, sid, decided FROM code_requests WHERE ticket = $1", [hashTicket(str(b.ticket, 100))]))[0];
     if (!r) return { status: "unknown" };
     const out = { status: r.status, prenom: r.prenom, nom: r.nom, ts: r.ts };
-    if (r.status !== "approved") return out;
+    if (!GIVEN.includes(r.status)) return r.status === "notfound" ? { ...out, status: "unknown" } : out;
+    out.status = "approved";
     if (Date.now() - r.decided > REQ_KEEP) return { ...out, status: "expired" };
     const st = (await query("SELECT id, code FROM students WHERE id = $1", [r.sid]))[0];
     if (!st) return { ...out, status: "expired" };
@@ -532,7 +582,7 @@ const actions = {
       open: b.open === undefined ? cur.open : !!b.open,
       requests: b.requests === undefined ? cur.requests : !!b.requests,
     };
-    await query("INSERT INTO settings (key, value) VALUES ('main', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(next)]);
+    await query("INSERT INTO settings (key, value) VALUES ('main', $1::text::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify(next)]);
     return { settings: next };
   },
 

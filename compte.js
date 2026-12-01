@@ -128,6 +128,11 @@ const css = `
 .cpt-card fieldset input{width:auto;accent-color:var(--accent)}
 .cpt-card .lk{font:inherit;font-size:.92rem;background:none;border:0;padding:0;color:var(--accent);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .cpt-card .alt{border-top:1px solid var(--line);padding-top:14px;margin:18px 0 0}
+.cpt-card .alt + .alt{border-top:0;padding-top:0;margin-top:6px}
+.cpt-card form .more:empty{display:none}
+.cpt-card .more .status{margin:0}
+.cpt-card .more .status p{color:var(--fg);margin:0 0 .6em}
+.cpt-card .more .status .cpt-btn{width:100%}
 .cpt-card .status{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:0 0 14px;color:var(--fg);font-size:.95rem}
 .cpt-card .status.wait::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--sun);margin-right:8px;animation:cptPulse 1.6s ease-in-out infinite}
 @keyframes cptPulse{50%{opacity:.25}}
@@ -283,7 +288,8 @@ section.sq h2 small{font-family:var(--body);font-size:.8rem;color:var(--fg-2);fo
 const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
 /* ------------------------------------------------------------ écran de connexion et demande de code */
-// Demande de code en cours dans ce navigateur : {ticket, prenom, nom, ts}. Le ticket seul permet de lire la réponse du professeur.
+// Demande de code faite avant la version 36 (validation par le professeur) : {ticket, prenom, nom, ts}. Le ticket seul permet de lire la réponse du professeur.
+// Depuis la version 36, le code est donné aussitôt (création ou « Code oublié ? ») et ce ticket n'est plus créé.
 const RKEY = 'olymp-demande';
 function reqGet(){ try { const r = JSON.parse(localStorage.getItem(RKEY) || 'null'); return r && r.ticket ? r : null; } catch(e){ return null; } }
 function reqSet(o){ try { if (o) localStorage.setItem(RKEY, JSON.stringify(o)); else localStorage.removeItem(RKEY); } catch(e){} }
@@ -304,14 +310,65 @@ function gate(pane){
     reqSet(null); location.reload();
   };
 
+  // carte affichée quand l'élève reçoit son code (création, compte déjà existant, code oublié) : il est déjà connecté
+  const showCode = st => {
+    const intro = st.status === 'created' ? 'Votre compte est créé. Voici votre <strong>code personnel</strong> :'
+      : st.forgot ? 'Voici votre <strong>code personnel</strong> :'
+      : 'Un compte existait déjà à ce nom dans cette classe. Voici son <strong>code personnel</strong> :';
+    card(`<h1 id="cptT">${st.status === 'created' ? 'Bienvenue' : 'Bon retour'}, ${E(st.prenom)} !</h1>
+      <p>${intro}</p>
+      <div class="bigcode">${E(fmtCode(st.code))}</div>
+      <p>Notez-le : il vous servira à vous connecter depuis un autre appareil (téléphone, ordinateur du lycée). Vous le retrouverez aussi sous votre nom, dans le menu. En cas d’oubli, « Code oublié ? » vous le redonnera si vous indiquez exactement les mêmes prénom, nom et classe.</p>
+      <button type="button" class="cpt-btn" data-enter>Entrer sur le site</button>`);
+    g.querySelector('[data-enter]').addEventListener('click', e => { e.currentTarget.disabled = true; enter(); });
+  };
+  // formulaire d'identité, commun à la création de code et au code oublié
+  const idForm = submit => `<form novalidate>
+        <label class="f">Prénom<input class="nm" name="prenom" autocomplete="given-name" maxlength="60" required></label>
+        <label class="f">Nom<input class="nm" name="nom" autocomplete="family-name" maxlength="60" required></label>
+        <fieldset><legend>Vous êtes en</legend><label><input type="radio" name="niveau" value="T"> Terminale</label><label><input type="radio" name="niveau" value="C"> CPGE (MPSI ou PCSI)</label></fieldset>
+        <fieldset class="cls" data-for="T" hidden><legend>Votre classe de terminale</legend>${[4, 5, 6, 7, 8, 9].map(n => `<label><input type="radio" name="groupe" value="Terminale ${n}"> ${n}</label>`).join('')}</fieldset>
+        <fieldset class="cls" data-for="C" hidden><legend>Votre filière</legend><label><input type="radio" name="filiere" value="MPSI"> MPSI</label><label><input type="radio" name="filiere" value="PCSI"> PCSI</label></fieldset>
+        <fieldset class="cls" data-for="MPSI" hidden><legend>Votre classe de MPSI</legend>${[1, 2].map(n => `<label><input type="radio" name="groupe" value="MPSI ${n}"> MPSI ${n}</label>`).join('')}</fieldset>
+        <fieldset class="cls" data-for="PCSI" hidden><legend>Votre classe de PCSI</legend>${[1, 2, 3].map(n => `<label><input type="radio" name="groupe" value="PCSI ${n}"> PCSI ${n}</label>`).join('')}</fieldset>
+        <button class="cpt-btn" type="submit">${submit}</button><p class="err" aria-live="polite"></p><div class="more"></div>
+      </form>`;
+  // terminale : numéro de 4 à 9 ; CPGE : MPSI (1, 2) ou PCSI (1, 2, 3) ; un choix masqué est décoché.
+  // send(identité) renvoie une promesse ; ses erreurs s'affichent sous le bouton.
+  const bindIdForm = send => {
+    const f = g.querySelector('form'), err = f.querySelector('.err'), btn = f.querySelector('button[type=submit]');
+    setTimeout(() => f.prenom.focus(), 50);
+    const showCls = () => {
+      const niv = (f.querySelector('input[name=niveau]:checked') || {}).value, fil = (f.querySelector('input[name=filiere]:checked') || {}).value;
+      f.querySelectorAll('fieldset.cls').forEach(fs => {
+        const on = fs.dataset.for === niv || (niv === 'C' && fs.dataset.for === fil);
+        fs.hidden = !on; if (!on) fs.querySelectorAll('input').forEach(i => { i.checked = false; });
+      });
+    };
+    f.addEventListener('change', e => { if (e.target.name === 'niveau' || e.target.name === 'filiere') showCls(); f.querySelector('.more').innerHTML = ''; });
+    f.addEventListener('input', () => { f.querySelector('.more').innerHTML = ''; });
+    f.addEventListener('submit', async e => {
+      e.preventDefault(); err.textContent = ''; f.querySelector('.more').innerHTML = '';
+      const niv = f.querySelector('input[name=niveau]:checked'), grp = f.querySelector('input[name=groupe]:checked');
+      if (!f.prenom.value.trim() || !f.nom.value.trim()){ err.textContent = 'Indiquez votre prénom et votre nom.'; return; }
+      if (!niv){ err.textContent = 'Indiquez si vous êtes en terminale ou en CPGE.'; return; }
+      if (!grp){ err.textContent = niv.value === 'T' ? 'Choisissez votre classe de terminale (de 4 à 9).' : f.querySelector('input[name=filiere]:checked') ? 'Choisissez le numéro de votre classe.' : 'Choisissez MPSI ou PCSI, puis le numéro de votre classe.'; return; }
+      btn.disabled = true;
+      try { await send({prenom: f.prenom.value, nom: f.nom.value, niveau: niv.value, groupe: grp.value}, f); }
+      catch(x){ err.textContent = x.userMessage || 'Le serveur ne répond pas : réessayez.'; }
+      if (btn.isConnected) btn.disabled = false;
+    });
+  };
+
   if (pane === 'code'){
     const r = reqGet();
     card(`<h1 id="cptT">Physique des olympiades</h1>
-      <p>Entrez le code personnel donné par votre professeur. Il garde votre progression d’un appareil à l’autre. Professeur : entrez votre mot de passe.</p>
+      <p>Entrez votre code personnel. Il garde votre progression d’un appareil à l’autre. Professeur : entrez votre mot de passe.</p>
       <form><input id="cptCode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ex. K7QM" aria-label="Code personnel">
       <button class="cpt-btn" type="submit">Entrer</button><p class="err" aria-live="polite"></p></form>
+      <p class="alt"><button type="button" class="lk" data-go="oubli">Code oublié ?</button></p>
       ${r ? `<p class="alt"><button type="button" class="lk" data-go="attente">Voir ma demande de code en attente</button></p>`
-        : canReq ? `<p class="alt">Pas encore de code ? <button type="button" class="lk" data-go="demande">Demandez-en un</button> : votre professeur validera votre demande.</p>` : ''}
+        : canReq ? `<p class="alt">Pas encore de code ? <button type="button" class="lk" data-go="demande">Créez le vôtre</button> : il s’affiche aussitôt.</p>` : ''}
       ${skipBtn()}`);
     const inp = g.querySelector('input'), err = g.querySelector('.err'), btn = g.querySelector('button[type=submit]');
     setTimeout(() => inp.focus(), 50);
@@ -327,41 +384,37 @@ function gate(pane){
   }
 
   if (pane === 'demande'){
-    card(`<h1 id="cptT">Demander un code</h1>
-      <p>Indiquez votre nom tel que votre professeur le connaît. Dès qu’il aura validé la demande, votre code s’affichera <strong>sur cet appareil</strong> : revenez sur ce site avec le même navigateur.</p>
-      <form novalidate>
-        <label class="f">Prénom<input class="nm" name="prenom" autocomplete="given-name" maxlength="60" required></label>
-        <label class="f">Nom<input class="nm" name="nom" autocomplete="family-name" maxlength="60" required></label>
-        <fieldset><legend>Vous êtes en</legend><label><input type="radio" name="niveau" value="T"> Terminale</label><label><input type="radio" name="niveau" value="C"> CPGE (MPSI ou PCSI)</label></fieldset>
-        <fieldset class="cls" data-for="T" hidden><legend>Votre classe de terminale</legend>${[4, 5, 6, 7, 8, 9].map(n => `<label><input type="radio" name="groupe" value="Terminale ${n}"> ${n}</label>`).join('')}</fieldset>
-        <fieldset class="cls" data-for="C" hidden><legend>Votre filière</legend><label><input type="radio" name="filiere" value="MPSI"> MPSI</label><label><input type="radio" name="filiere" value="PCSI"> PCSI</label></fieldset>
-        <fieldset class="cls" data-for="MPSI" hidden><legend>Votre classe de MPSI</legend>${[1, 2].map(n => `<label><input type="radio" name="groupe" value="MPSI ${n}"> MPSI ${n}</label>`).join('')}</fieldset>
-        <fieldset class="cls" data-for="PCSI" hidden><legend>Votre classe de PCSI</legend>${[1, 2, 3].map(n => `<label><input type="radio" name="groupe" value="PCSI ${n}"> PCSI ${n}</label>`).join('')}</fieldset>
-        <button class="cpt-btn" type="submit">Envoyer la demande</button><p class="err" aria-live="polite"></p>
-      </form>
-      <p class="alt"><button type="button" class="lk" data-go="code">J’ai déjà un code</button></p>${skipBtn()}`);
-    const f = g.querySelector('form'), err = f.querySelector('.err'), btn = f.querySelector('button[type=submit]');
-    setTimeout(() => f.prenom.focus(), 50);
-    // terminale : numéro de 4 à 9 ; CPGE : MPSI (1, 2) ou PCSI (1, 2, 3) ; un choix masqué est décoché
-    const showCls = () => {
-      const niv = (f.querySelector('input[name=niveau]:checked') || {}).value, fil = (f.querySelector('input[name=filiere]:checked') || {}).value;
-      f.querySelectorAll('fieldset.cls').forEach(fs => {
-        const on = fs.dataset.for === niv || (niv === 'C' && fs.dataset.for === fil);
-        fs.hidden = !on; if (!on) fs.querySelectorAll('input').forEach(i => { i.checked = false; });
+    if (!canReq){
+      card(`<h1 id="cptT">Créer un code</h1><p class="status">La création de code par les élèves est fermée pour le moment : adressez-vous à votre professeur.</p>
+        <div class="row"><button type="button" class="cpt-btn" data-go="code">J’ai un code</button><button type="button" class="cpt-btn sec" data-go="oubli">Code oublié ?</button></div>${skipBtn()}`);
+      return;
+    }
+    card(`<h1 id="cptT">Créer mon code</h1>
+      <p>Indiquez votre prénom, votre nom et votre classe : votre code personnel s’affiche aussitôt. Écrivez-les soigneusement : si vous oubliez votre code, il faudra redonner exactement les mêmes informations pour le retrouver.</p>
+      ${idForm('Obtenir mon code')}
+      <p class="alt"><button type="button" class="lk" data-go="code">J’ai déjà un code</button> · <button type="button" class="lk" data-go="oubli">Code oublié ?</button></p>${skipBtn()}`);
+    bindIdForm(async w => { const st = await API('requestCode', w); reqSet(null); showCode(st); });
+    return;
+  }
+
+  if (pane === 'oubli'){
+    card(`<h1 id="cptT">Code oublié</h1>
+      <p>Donnez les mêmes informations que lorsque vous avez créé votre code (ou que votre professeur a enregistrées) : prénom, nom, niveau et classe. Votre code s’affichera aussitôt.</p>
+      ${idForm('Retrouver mon code')}
+      <p class="alt"><button type="button" class="lk" data-go="code">Retour à la connexion</button></p>${skipBtn()}`);
+    bindIdForm(async (w, f) => {
+      const st = await API('forgotCode', w);
+      if (st.found){ reqSet(null); showCode({...st, forgot: true}); return; }
+      const box = f.querySelector('.more');
+      box.innerHTML = `<div class="status"><p><b>Aucun compte ne correspond</b> à ${E(st.prenom)} ${E(st.nom)}, ${E(st.groupe)}. Vérifiez l’orthographe du prénom et du nom (accents, tirets, nom composé), ainsi que la classe, puis réessayez.</p>
+        ${st.canCreate ? `<p>Si vous n’y arrivez pas, créez un nouveau code avec ces informations. Les questions faites avec l’ancien code n’y seront pas : votre professeur peut le supprimer s’il fait double emploi.</p>
+        <button type="button" class="cpt-btn sec" data-new>Créer un nouveau code</button>` : '<p>Si vous n’y arrivez pas, demandez votre code à votre professeur.</p>'}</div>`;
+      const nb = box.querySelector('[data-new]');
+      if (nb) nb.addEventListener('click', async () => {
+        nb.disabled = true;
+        try { const r = await API('requestCode', w); reqSet(null); showCode(r); }
+        catch(x){ f.querySelector('.err').textContent = x.userMessage || 'Le serveur ne répond pas : réessayez.'; nb.disabled = false; }
       });
-    };
-    f.addEventListener('change', e => { if (e.target.name === 'niveau' || e.target.name === 'filiere') showCls(); });
-    f.addEventListener('submit', async e => {
-      e.preventDefault(); err.textContent = '';
-      const niv = f.querySelector('input[name=niveau]:checked'), grp = f.querySelector('input[name=groupe]:checked');
-      if (!f.prenom.value.trim() || !f.nom.value.trim()){ err.textContent = 'Indiquez votre prénom et votre nom.'; return; }
-      if (!niv){ err.textContent = 'Indiquez si vous êtes en terminale ou en CPGE.'; return; }
-      if (!grp){ err.textContent = niv.value === 'T' ? 'Choisissez votre classe de terminale (de 4 à 9).' : f.querySelector('input[name=filiere]:checked') ? 'Choisissez le numéro de votre classe.' : 'Choisissez MPSI ou PCSI, puis le numéro de votre classe.'; return; }
-      btn.disabled = true;
-      try {
-        const r = await API('requestCode', {prenom: f.prenom.value, nom: f.nom.value, niveau: niv.value, groupe: grp.value});
-        reqSet({ticket: r.ticket, prenom: r.prenom, nom: r.nom, ts: r.ts}); gate('attente');
-      } catch(x){ err.textContent = x.userMessage || 'La demande n’a pas pu être envoyée.'; btn.disabled = false; }
     });
     return;
   }
@@ -390,14 +443,14 @@ function gate(pane){
     }
     if (st.status === 'rejected'){
       reqSet(null);
-      card(`<h1 id="cptT">Demande non acceptée</h1><p class="status">Votre professeur n’a pas validé la demande au nom de <strong>${E(st.prenom)} ${E(st.nom)}</strong>. S’il s’agit d’une erreur (nom mal orthographié, par exemple), parlez-lui-en ou faites une nouvelle demande.</p>
-        <div class="row"><button type="button" class="cpt-btn" data-go="demande">Nouvelle demande</button><button type="button" class="cpt-btn sec" data-go="code">J’ai un code</button></div>${skipBtn()}`);
+      card(`<h1 id="cptT">Demande non acceptée</h1><p class="status">Votre professeur n’a pas validé la demande au nom de <strong>${E(st.prenom)} ${E(st.nom)}</strong>. S’il s’agit d’une erreur (nom mal orthographié, par exemple), parlez-lui-en ou créez votre code vous-même.</p>
+        <div class="row"><button type="button" class="cpt-btn" data-go="demande">Créer mon code</button><button type="button" class="cpt-btn sec" data-go="code">J’ai un code</button></div>${skipBtn()}`);
       return;
     }
     if (st.status !== 'pending'){
       reqSet(null);
-      card(`<h1 id="cptT">Demande introuvable</h1><p class="status">Cette demande n’existe plus (annulée, trop ancienne ou compte supprimé). Faites une nouvelle demande ou entrez votre code.</p>
-        <div class="row"><button type="button" class="cpt-btn" data-go="demande">Nouvelle demande</button><button type="button" class="cpt-btn sec" data-go="code">J’ai un code</button></div>${skipBtn()}`);
+      card(`<h1 id="cptT">Demande introuvable</h1><p class="status">Cette demande n’existe plus (annulée, trop ancienne ou compte supprimé). Créez votre code ou entrez-le.</p>
+        <div class="row"><button type="button" class="cpt-btn" data-go="demande">Créer mon code</button><button type="button" class="cpt-btn sec" data-go="code">J’ai un code</button></div>${skipBtn()}`);
       return;
     }
     if (manual && err) err.textContent = 'Pas encore validée.';
@@ -425,7 +478,7 @@ function accountBox(){
       <a href="#admin/series">Séries d’exercices</a><a href="#admin/eleves">${ad.eleves ? 'Élèves et codes' : 'Élèves'}${ME.pending ? `<span class="badge" title="Demandes de code en attente">${ME.pending}</span>` : ''}</a><button type="button" class="lk" data-out>Se déconnecter</button>`;
   } else {
     const pend = reqGet();
-    b.innerHTML = `<div class="who">Visiteur<small>Progression gardée dans ce navigateur.</small></div><a href="#suivi" data-page="suivi">Mon tableau de bord</a><button type="button" class="lk" data-in>${pend ? 'Ma demande de code (en attente)' : 'Se connecter avec un code'}</button>${!pend && ME.requests !== false ? '<button type="button" class="lk" data-req>Demander un code</button>' : ''}`;
+    b.innerHTML = `<div class="who">Visiteur<small>Progression gardée dans ce navigateur.</small></div><a href="#suivi" data-page="suivi">Mon tableau de bord</a><button type="button" class="lk" data-in>${pend ? 'Ma demande de code (en attente)' : 'Se connecter avec un code'}</button>${!pend && ME.requests !== false ? '<button type="button" class="lk" data-req>Créer mon code</button>' : ''}`;
   }
   const lvl = rail.querySelector('.level'); (lvl || rail.querySelector('.brand')).after(b);
   b.addEventListener('click', e => { if (e.target.closest('[data-out]')) logout(); if (e.target.closest('[data-in]')) gate(); if (e.target.closest('[data-req]')) gate('demande'); });
@@ -618,7 +671,7 @@ function adminClass(root){
     <div class="kpi"><div class="v">${cl7}</div><div class="l">Corrections Claude, 7 j</div><div class="s">${cl24} sur les dernières 24 h</div></div>
   </div>`;
   if (ME.pending) h += `<p class="newcodes"><b>${ME.pending} demande${ME.pending > 1 ? 's' : ''} de code en attente</b> : <a href="#admin/eleves">les valider ou les refuser</a>.</p>`;
-  if (!S.length) h += `<p class="newcodes">Commencez par <a href="#admin/eleves">créer les comptes des élèves</a> ou laissez-les demander un code depuis la page d’accueil : chacun reçoit un code personnel à quatre caractères.</p>`;
+  if (!S.length) h += `<p class="newcodes">Commencez par <a href="#admin/eleves">créer les comptes des élèves</a> ou laissez-les créer leur code depuis la page d’accueil : chacun reçoit aussitôt un code personnel à quatre caractères.</p>`;
   // activité sur 60 jours
   const today = Math.floor(now / DAYMS), N = 60, W = 720, H = 140, bw = W / N;
   const per = Object.fromEntries(days.map(d => [d.day, d])); const max = Math.max(1, ...days.map(d => d.n));
@@ -659,7 +712,7 @@ function requestsHTML(groups){
   let h = '';
   if (P.length){
     h += `<h2>Demandes de code en attente (${P.length})</h2>
-      <p class="muted" style="font-size:.9rem">Des élèves ont demandé un code depuis l’écran d’accueil. Vérifiez le nom, corrigez la classe ou le niveau si besoin, puis validez : le compte est créé et l’élève voit son code s’afficher sur l’appareil d’où il a fait la demande. Si un élève de ce nom a déjà un compte (code perdu, autre appareil), vous pouvez lui redonner son code.</p>
+      <p class="muted" style="font-size:.9rem">Demandes envoyées avant que les élèves puissent créer leur code eux-mêmes (elles ne se reproduiront plus). Vérifiez le nom, corrigez la classe ou le niveau si besoin, puis validez : le compte est créé et l’élève voit son code s’afficher sur l’appareil d’où il a fait la demande. Si un élève de ce nom a déjà un compte (code perdu, autre appareil), vous pouvez lui redonner son code.</p>
       <div class="scroll"><table class="reqs"><thead><tr><th>Élève</th><th>Classe</th><th>Niveau</th><th></th></tr></thead><tbody>`;
     h += P.map(r => {
       const k = nkey(r.prenom, r.nom), same = byKey[k] || [];
@@ -673,9 +726,15 @@ function requestsHTML(groups){
     h += `</tbody></table></div>${P.length > 1 ? '<p><button type="button" class="cpt-btn sec" id="rqAll">Valider toutes les demandes</button></p>' : ''}<div id="rqOut"></div>`;
   }
   if (D.length){
-    h += `<details style="margin:10px 0 0"><summary>Demandes traitées depuis 30 jours (${D.length})</summary><ul class="qlist">` + D.map(r => {
-      const st = r.sid && OV.students.find(s => s.id === r.sid);
-      return `<li><span class="pill ${r.status === 'approved' ? 'ok' : 'bad'}">${r.status === 'approved' ? 'validée' : 'refusée'}</span><div>${st ? `<a href="#admin/eleve-${E(st.id)}">${E(r.nom)} ${E(r.prenom)}</a>` : `${E(r.nom)} ${E(r.prenom)}`}<span class="sn">demandée ${E(ago(r.ts))} · traitée ${E(ago(r.decided))}${st ? ' · code <span class="code">' + E(fmtCode(st.code)) + '</span>' : ''}</span></div></li>`;
+    // created : code créé par l'élève ; recovered : code redonné (« Code oublié ? » ou création sur un compte existant) ;
+    // notfound : « Code oublié ? » sans compte correspondant ; approved / rejected : demandes traitées par un professeur (avant la version 36)
+    const PILL = {created: ['créé', 'ok'], recovered: ['retrouvé', 'ok'], notfound: ['introuvable', 'bad'], approved: ['validée', 'ok'], rejected: ['refusée', 'bad']};
+    const nf = D.filter(r => r.status === 'notfound').length;
+    h += `<details style="margin:10px 0 0"${nf ? ' open' : ''}><summary>Codes créés ou retrouvés par les élèves depuis 30 jours (${D.length}${nf ? ', dont ' + nf + ' recherche' + (nf > 1 ? 's' : '') + ' sans résultat' : ''})</summary>
+      <p class="muted" style="font-size:.9rem">Les élèves créent leur code eux-mêmes et le reçoivent aussitôt. « Code oublié ? » leur redonne leur code s’ils indiquent les mêmes prénom, nom, niveau et classe que ceux du compte ; « introuvable » signale un essai sans compte correspondant (nom mal orthographié, autre classe…). Un élève qui n’y arrive pas peut créer un nouveau code : supprimez alors l’ancien compte s’il fait double emploi.</p><ul class="qlist">` + D.map(r => {
+      const st = r.sid && OV.students.find(s => s.id === r.sid), p = PILL[r.status] || [r.status, 'bad'];
+      const when = r.status === 'approved' || r.status === 'rejected' ? `demandée ${E(ago(r.ts))} · traitée ${E(ago(r.decided))}` : E(ago(r.ts));
+      return `<li><span class="pill ${p[1]}">${p[0]}</span><div>${st ? `<a href="#admin/eleve-${E(st.id)}">${E(r.nom)} ${E(r.prenom)}</a>` : `${E(r.nom)} ${E(r.prenom)}`}<span class="sn">${r.groupe ? E(r.groupe) + ' · ' : ''}${when}${st ? ' · code <span class="code">' + E(fmtCode(st.code)) + '</span>' : ''}</span></div></li>`;
     }).join('') + '</ul></details>';
   }
   return h;
@@ -804,7 +863,7 @@ function adminSettings(root){
     <div class="form-row"><label>Corrections par élève et par 24 h<input type="number" id="stQ" min="0" max="200" value="${st.quota}" style="width:8em"></label></div>
     <h2>Accès au site</h2>
     <label class="switch"><input type="checkbox" id="stO"${st.open ? ' checked' : ''}><div><b>Accès sans code</b><span>Un visiteur peut lire le cours et faire les exercices sans compte : sa progression est gardée dans son navigateur et versée dans son compte s’il se connecte plus tard ; pas de correction par Claude sans code. Sinon, le code est demandé à l’entrée.</span></div></label>
-    <label class="switch"><input type="checkbox" id="stR"${st.requests !== false ? ' checked' : ''}><div><b>Demandes de code par les élèves</b><span>Sur l’écran de connexion, un élève sans code peut en demander un en donnant son prénom, son nom, son niveau et sa classe. Vous validez chaque demande dans « Élèves et codes » ; le code s’affiche alors sur l’appareil de l’élève.</span></div></label>
+    <label class="switch"><input type="checkbox" id="stR"${st.requests !== false ? ' checked' : ''}><div><b>Création de code par les élèves</b><span>Sur l’écran de connexion, un élève sans code en crée un en donnant son prénom, son nom, son niveau et sa classe : le code s’affiche aussitôt. Si un compte existe déjà avec ces informations, c’est son code qui est redonné. « Code oublié ? » reste ouvert même si vous décochez cette case. L’historique est dans « Élèves et codes ».</span></div></label>
     <p class="form-row"><button class="cpt-btn" type="button" id="stB">Enregistrer les réglages</button><span id="stOut"></span></p>`;
   root.querySelector('#stB').addEventListener('click', async () => {
     const o = root.querySelector('#stOut');
