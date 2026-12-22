@@ -19,6 +19,7 @@ const LKEY = 'olymp-suivi';
 function localAll(){ try { const a = JSON.parse(localStorage.getItem(LKEY) || '[]'); return Array.isArray(a) ? a : []; } catch(e){ return []; } }
 function localSave(a){ try { const all = localAll().filter(x => x.id !== a.id); all.push(a); localStorage.setItem(LKEY, JSON.stringify(all.slice(-5000))); } catch(e){} }
 function localClear(){ try { localStorage.removeItem(LKEY); } catch(e){} }
+HOOKS.me = () => ready.then(() => ME);
 const isVisitor = () => !ME || !ME.role;
 const ready = API('me').then(m => { ME = m; }).catch(() => { ME = {role: null, open: true, offline: true}; })
   .then(async () => {
@@ -876,7 +877,7 @@ function adminSettings(root){
 const stOf = a => !a ? '' : a.how === 'vu' ? 'vu' : a.score >= 1 ? 'ok' : a.score > 0 ? 'mid' : 'bad';
 const ST_LABEL = {ok: 'juste', mid: 'en partie', bad: 'faux', vu: 'corrigé lu sans essayer', '': 'pas faite'};
 const HOW_LABEL = {auto: 'vérifiée par le site', soi: 'auto-évaluée', claude: 'corrigée par Claude', vu: ''};
-const PAGE_LABEL = {qcm: 'banque de questions', question: 'page de la question', serie: 'série d’exercices', suivi: 'tableau de bord', recherche: 'recherche', accueil: 'accueil'};
+const PAGE_LABEL = {annales: 'annales des IPhO', qcm: 'banque de questions', question: 'page de la question', serie: 'série d’exercices', suivi: 'tableau de bord', recherche: 'recherche', accueil: 'accueil'};
 const pageName = m => (CHAPTERS[m] && CHAPTERS[m].title) || PAGE_LABEL[m] || m || '';
 function fmtDur(s){ if (s === null || s === undefined || s === '') return '–'; s = +s; if (s < 60) return Math.round(s) + ' s'; const m = Math.round(s / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0'); }
 const fmtDate = ts => new Date(ts).toLocaleString('fr-FR', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
@@ -1172,6 +1173,8 @@ async function adminSerieEdit(root, id){
   if (id && !se){ root.innerHTML = '<p class="note-bad">Série introuvable.</p>'; return; }
   if (se && !mayEdit(se)){ root.innerHTML = `<p class="note-bad">Seul l’auteur de cette série (${E(profName(se.author))}), ou le compte principal, peut la modifier.</p>`; return; }
   let sel = se ? se.qids.filter(q => DATA.qById[q]) : [];
+  // sélection transmise par la page « Annales des IPhO »
+  if (!se) try { const pre = JSON.parse(sessionStorage.getItem('olymp-serie-pre') || '[]'); sessionStorage.removeItem('olymp-serie-pre'); if (Array.isArray(pre)) sel = pre.filter(q => DATA.qById[q]).slice(0, 200); } catch(e){}
   const groups = [...new Set(OV.students.map(s => s.groupe).filter(Boolean))].sort();
   const dd = se && se.due ? new Date(se.due) : null, pad = n => String(n).padStart(2, '0');
   const dateV = dd ? `${dd.getFullYear()}-${pad(dd.getMonth() + 1)}-${pad(dd.getDate())}` : '', timeV = dd ? `${pad(dd.getHours())}:${pad(dd.getMinutes())}` : '22:00';

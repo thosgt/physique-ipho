@@ -333,6 +333,7 @@ a.card:hover{border-color:var(--accent)}
   h1{font-size:1.8rem}
 }
 </style>
+<link rel="stylesheet" href="annales.css">
 
 <div class="app">
 <nav class="rail" id="rail" aria-label="Sommaire">
@@ -347,6 +348,11 @@ a.card:hover{border-color:var(--accent)}
     <a href="#formulaire" data-page="formulaire"><span class="n">∑</span>Formulaire et constantes</a>
     <a href="#methodes" data-page="methodes"><span class="n">✓</span>Fiches méthode</a>
     <a href="#initiative" data-page="initiative" class="cpge-only"><span class="n">★</span>Problèmes à prise d’initiative</a>
+  </div>
+  <div class="navgroup"><h4>S’entraîner</h4>
+    <a href="#annales" data-page="annales"><span class="n">◷</span>Annales des IPhO</a>
+    <a href="#qcm" data-page="qcm"><span class="n">?</span>Banque de questions</a>
+    <a href="#sims" data-page="sims"><span class="n">▶</span>Toutes les simulations</a>
   </div>
   <div class="navgroup"><h4>Outils</h4>
     <a href="#outils" data-page="outils"><span class="n">1</span>Analyse dimensionnelle et ordres de grandeur</a>
@@ -384,10 +390,6 @@ a.card:hover{border-color:var(--accent)}
   <div class="navgroup"><h4>Thermodynamique</h4>
     <a href="#thermo" data-page="thermo"><span class="n">1</span>Thermodynamique et rayonnement</a>
   </div>
-  <div class="navgroup"><h4>S’entraîner</h4>
-    <a href="#sims" data-page="sims"><span class="n">▶</span>Toutes les simulations</a>
-    <a href="#qcm" data-page="qcm"><span class="n">?</span>Banque de questions</a>
-  </div>
 </nav>
 <main>
   <button class="menu-btn" id="menuBtn" type="button">☰ Sommaire</button><button class="search-btn" id="searchBtn" type="button">⌕ Rechercher</button>
@@ -401,6 +403,7 @@ window.MathJax = { tex: { inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js"></script>
 <script src="simkit.js"></script>
 <script src="compte.js"></script>
+<script src="annales.js"></script>
 <script>
 const CHAPTERS = {
   outils: {title: "Analyse dimensionnelle et ordres de grandeur", label: "Outils · 1", topic: "l’analyse dimensionnelle, les ordres de grandeur et les incertitudes", cahier: "fiches 1 et 26", n: 8},
