@@ -145,7 +145,7 @@ async function download(P){
 HOOKS.annalesPDF = build;
 
 /* ---------- en ligne ---------- */
-const brefHTML = q => { const [a, x, n] = AN.bref[q.id] || ['', '']; return `<div class="astuce"><b>Astuce</b>${a}</div><div class="bref">${x}</div>${n ? `<p class="lvlnote">${n}</p>` : ''}${q.explanation || q.steps ? `<details class="long"><summary>Explication détaillée</summary>${q.steps ? stepsHTML(q) : q.explanation}${q.remark ? `<p class="review">${q.remark}</p>` : ''}</details>` : ''}`; };
+const brefHTML = q => { const [a, x, n] = AN.bref[q.id] || ['', '']; return `<div class="astuce"><b>Astuce</b>${a}</div><div class="bref">${x}</div>${n ? `<p class="lvlnote">${n}</p>` : ''}${q.steps || q.explanation && q.explanation !== x ? `<details class="long"><summary>Explication détaillée</summary>${q.steps ? stepsHTML(q) : q.explanation}${q.remark ? `<p class="review">${q.remark}</p>` : ''}</details>` : ''}`; };
 function showOnline(data){
   const P = picked();
   view.innerHTML = `<p class="eyebrow">Annales des IPhO</p><h1>${P.length ? countTxt(P) : 'Aucun exercice choisi'}</h1><p class="lede"><a href="#annales">Modifier la sélection</a></p><div class="an-on"></div>`;

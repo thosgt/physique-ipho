@@ -21,7 +21,7 @@ function enonce(q){
 const sub = s => s.split(/(\\\(.*?\\\))/).map((t, i) => i % 2 ? t : t.replace(/_\{?([\wα-ωΩΔ★⋆]+)\}?/g, '<sub>$1</sub>')).join('');
 function rep(q){
   if (q.type === 'open') return q.expected || '';
-  if (q.type === 'num') return q.answer.display ? sub(q.answer.display) : fmt(q.answer.value) + (q.answer.unit ? ' ' + q.answer.unit : '');
+  if (q.type === 'num') return q.answer.display ? sub(q.answer.display) : fmt(q.answer.value) + (q.answer.unit ? ' ' + sub(q.answer.unit) : '');
   return q.correct.map(k => `(${k})`).join(' et ');
 }
 function corrige(q){
@@ -34,9 +34,10 @@ const mime = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'
 let HTML = '';
 const srv = http.createServer((r, s) => { const u = decodeURIComponent(r.url.split('?')[0]);
   if (u === '/doc.html'){ s.setHeader('content-type', 'text/html; charset=utf-8'); return s.end(HTML); }
-  const f = u.startsWith('/site/') ? ROOT + u.slice(5) : NM + u.slice(3); fs.readFile(f, (e, b) => { if (e){ s.statusCode = 404; return s.end(); } s.setHeader('content-type', mime[path.extname(f)] || 'application/octet-stream'); s.end(b); }); });
+  const f = u.startsWith('/site/') ? ROOT + u.slice(5) : u.startsWith('/img/') ? ROOT + u : NM + u.slice(3); fs.readFile(f, (e, b) => { if (e){ s.statusCode = 404; return s.end(); } s.setHeader('content-type', mime[path.extname(f)] || 'application/octet-stream'); s.end(b); }); });
 // espaces insécables de la ponctuation française, hors formules et balises
-const nb = h => h.split(/(\\\(.*?\\\)|\\\[.*?\\\]|<[^>]*>)/s).map((t, i) => i % 2 ? t : t.replace(/ ([?!:;»])/g, '\u00a0$1').replace(/« /g, '«\u00a0')).join('');
+const nb = h => h.split(/(\\\(.*?\\\)|\\\[.*?\\\]|<[^>]*>)/s).map((t, i) => i % 2 ? t : t.replace(/ ([?!:;»])/g, '\u00a0$1').replace(/« /g, '«\u00a0')).join('')
+  .replace(/(\(?)(\\\((?:(?!\\\)).)*\\\))([.,)…]+|\u00a0[;:!?])/gs, '<span class="nw">$1$2$3</span>');
 const doc = blocks => `<!doctype html><meta charset="utf-8"><style>${CSS}</style><script>window.MathJax={tex:{inlineMath:[['\\\\(','\\\\)']],displayMath:[['\\\\[','\\\\]']]},chtml:{fontURL:'/nm/mathjax/es5/output/chtml/fonts/woff-v2'},options:{enableMenu:false},startup:{typeset:false}}</script><script src="/nm/mathjax/es5/tex-chtml.js"></script><body>${blocks.map(b => `<section class="${b.c}">${nb(b.h)}</section>`).join('')}`;
 function pack(ep, y){
   const B = [], items = {}, put = (c, h) => B.push({c, h}) - 1, src = ep === 'int' ? 'IPhO internationale ' + y : 'IPhO ' + y;
