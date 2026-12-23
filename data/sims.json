@@ -513,7 +513,6 @@
   "name": "filiation",
   "page": "nucleaire",
   "anchor": "filiation",
-  "level": "C",
   "title": "Filiation radioactive",
   "desc": "Père → fils → descendant stable : nombres de noyaux et activités selon les deux demi-vies ; équilibre séculaire quand le fils vit peu."
  },
